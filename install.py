@@ -8,6 +8,7 @@ home = str(Path.home()) + "/"
 
 class PackageManager():
     name: str
+    aliases: dict[str, str] = {}
 
     def exists(self) -> bool:
         return shutil.which(self.name) is not None
@@ -15,6 +16,12 @@ class PackageManager():
     def run(self, command: list[str]) -> bool:
         result = sb.run(command)
         return result.returncode == 0
+
+    def resolve(self, package: str) -> str:
+        return self.aliases.get(package, package)
+
+    def has_package(self, package: str) -> bool:
+        return True
 
     def install(self, package: str) -> bool:
         raise NotImplementedError
@@ -44,9 +51,41 @@ class Xbps(PackageManager):
         return self.run(["xbps-query", "-p", "pkgver", package])
 
 
+class Apt(PackageManager):
+    name = "apt-get"
+    aliases = {"python": "python3"}
+    updated: bool = False
+
+    def _update(self) -> bool:
+        if not self.updated:
+            if not self.run(["sudo", "apt-get", "update"]):
+                return False
+            self.updated = True
+        return True
+
+    def has_package(self, package: str) -> bool:
+        if not self._update():
+            return False
+        result = sb.run(["apt-cache", "show", package], stdout=sb.DEVNULL, stderr=sb.DEVNULL)
+        return result.returncode == 0
+
+    def install(self, package: str) -> bool:
+        if not self._update():
+            return False
+        return self.run(["sudo", "apt-get", "install", "-y", package])
+
+    def is_installed(self, package: str) -> bool:
+        result = sb.run(
+            ["dpkg-query", "-W", "-f=${Status}", package],
+            stdout=sb.PIPE,
+            stderr=sb.DEVNULL,
+            text=True,
+        )
+        return result.returncode == 0 and "install ok installed" in result.stdout
+
 
 def find_manager() -> PackageManager:
-    managers = [Xbps(), Pacman()]
+    managers = [Xbps(), Pacman(), Apt()]
 
     for manager in managers:
         if manager.exists():
@@ -60,15 +99,25 @@ def download_package() -> None:
     packages = ["neovim", "lldb", "python", "gcc", "clang", "ruff", "zathura", "zathura-pdf-poppler", "alacritty", "typst", "pyright", "tinymist", "lua-language-server"]
     pm = find_manager()
     print(f"Manager is {pm.name}")
+    skipped: list[str] = []
 
-    for pkg in packages:
+    for raw_pkg in packages:
+        pkg = pm.resolve(raw_pkg)
+        if not pm.has_package(pkg):
+            print(f"Package {pkg} is not available in {pm.name}, skipping")
+            skipped.append(pkg)
+            continue
         if not pm.is_installed(pkg) and not pm.install(pkg):
-                print(f"Failed to install package: {pkg}")
-                sys.exit(1)
+            print(f"Failed to install package: {pkg}")
+            sys.exit(1)
 
-    for pkg in packages:
-        if  pm.is_installed(pkg):
+    for raw_pkg in packages:
+        pkg = pm.resolve(raw_pkg)
+        if pkg not in skipped and pm.is_installed(pkg):
             print(f"Package: {pkg} exists")
+
+    if skipped:
+        print(f"Skipped unavailable packages (install manually): {', '.join(skipped)}")
 
 
 def findNeovim() -> str:
