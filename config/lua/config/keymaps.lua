@@ -320,6 +320,58 @@ local function run_zig_in_terminal()
   run_in_terminal(cmd, cmd)
 end
 
+local function run_html_server()
+  local file = vim.api.nvim_buf_get_name(0)
+  if file == "" then
+    vim.notify("No file to run", vim.log.levels.WARN)
+    return
+  end
+
+  if vim.fn.executable("python3") ~= 1 then
+    vim.notify("python3 not found in PATH", vim.log.levels.ERROR)
+    return
+  end
+
+  if vim.bo.modified then
+    vim.cmd("write")
+  end
+
+  if vim.g.last_run_job_id and vim.fn.jobwait({ vim.g.last_run_job_id }, 0)[1] == -1 then
+    vim.fn.jobstop(vim.g.last_run_job_id)
+  end
+
+  local root = vim.fn.getcwd()
+  local rel = vim.fn.fnamemodify(file, ":.")
+  if rel:sub(1, 2) == ".." then
+    root = vim.fn.fnamemodify(file, ":p:h")
+    rel = vim.fn.fnamemodify(file, ":t")
+  end
+
+  local port = 8000
+  local job_id = vim.fn.jobstart(
+    { "python3", "-m", "http.server", tostring(port), "--bind", "127.0.0.1", "--directory", root },
+    { detach = false }
+  )
+  if job_id <= 0 then
+    vim.notify("Failed to start HTTP server", vim.log.levels.ERROR)
+    return
+  end
+
+  vim.g.last_run_job_id = job_id
+  vim.g.last_run_desc = "HTML server :" .. port
+
+  local url = string.format("http://127.0.0.1:%d/%s", port, rel:gsub(" ", "%%20"))
+  vim.defer_fn(function()
+    if vim.fn.executable("firefox") == 1 then
+      vim.fn.jobstart({ "firefox", url }, { detach = true })
+    else
+      vim.ui.open(url)
+    end
+  end, 250)
+
+  vim.notify("Serving " .. url .. " (<leader>s to stop)", vim.log.levels.INFO)
+end
+
 local function run_current_file()
   local file = vim.api.nvim_buf_get_name(0)
   if file == "" then
@@ -334,6 +386,11 @@ local function run_current_file()
 
   if file:match("%.typ$") or file:match("%.typst$") then
     typst.toggle_watch()
+    return
+  end
+
+  if file:match("%.html?$") then
+    run_html_server()
     return
   end
 
