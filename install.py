@@ -62,8 +62,7 @@ def download_package() -> None:
     print(f"Manager is {pm.name}")
 
     for pkg in packages:
-        if not pm.is_installed(pkg):
-            if not pm.install(pkg):
+        if not pm.is_installed(pkg) and not pm.install(pkg):
                 print(f"Failed to install package: {pkg}")
                 sys.exit(1)
 
@@ -116,6 +115,7 @@ def findNeovim() -> str:
 
 
 def download() -> None:
+    download_package()
     ndir = findNeovim()
 
     result = sb.run(["git", "fetch"])
@@ -145,7 +145,6 @@ def download() -> None:
 
 
 def main() -> None:
-    download_package()
     download()
 
 
